@@ -218,6 +218,39 @@ public sealed class CoverageFilterTests : IDisposable
         Assert.Single(report.Descendants("SequencePoint"));
     }
 
+    [Theory]
+    [InlineData("/_/src/Fixture.cs", 0, 1)]
+    [InlineData(@"C:\agent\src\Fixture.cs", 0, 1)]
+    [InlineData("/_/src/Fixture.cs", 1, 2)]
+    public void MatchesRemappedReportPathsWithoutChangingPathsOrVisitedPoints(string reportedPath, int guardHits, int expectedPoints)
+    {
+        XDocument report = Report(guardHits);
+        XElement file = report.Descendants("File").Single();
+        file.SetAttributeValue("fullPath", reportedPath);
+
+        new CoverageFilter(new FilterOptions([GuardPattern], [], [_directory]), NullLogger.Instance).Apply(report, _directory);
+
+        Assert.Equal(expectedPoints, report.Descendants("BranchPoint").Count());
+        Assert.Equal(expectedPoints, report.Descendants("SequencePoint").Count());
+        Assert.Equal(reportedPath, (string?)file.Attribute("fullPath"));
+    }
+
+    [Fact]
+    public void MatchesReportAndPdbPathsAfterSourceRelocation()
+    {
+        string relocated = Path.Combine(_directory, "checkout");
+        Directory.CreateDirectory(relocated);
+        string source = Path.Combine(relocated, "Fixture.cs");
+        File.Move(_sourcePath, source);
+        XDocument report = Report();
+        report.Descendants("File").Single().SetAttributeValue("fullPath", source);
+
+        new CoverageFilter(new FilterOptions([GuardPattern], [], [relocated]), NullLogger.Instance).Apply(report, _directory);
+
+        Assert.Single(report.Descendants("BranchPoint"));
+        Assert.Single(report.Descendants("SequencePoint"));
+    }
+
     [Fact]
     public void ResolvesGenericMethodSignature()
     {
@@ -268,6 +301,54 @@ public sealed class CoverageFilterTests : IDisposable
         XDocument report = Report();
         report.Descendants("File").Single().SetAttributeValue("fullPath", "/other/Fixture.cs");
         Filter(report);
+        Assert.Equal(2, report.Descendants("BranchPoint").Count());
+        Assert.Equal(2, report.Descendants("SequencePoint").Count());
+    }
+
+    [Fact]
+    public void KeepsPointsWhenRemappedReportSourceDoesNotMatchPdbChecksum()
+    {
+        File.AppendAllText(_sourcePath, Environment.NewLine);
+        XDocument report = Report();
+        report.Descendants("File").Single().SetAttributeValue("fullPath", "/_/src/Fixture.cs");
+        var log = new TestLogger();
+
+        new CoverageFilter(new FilterOptions([GuardPattern], [], [_directory]), log).Apply(report, _directory);
+
+        Assert.Equal(2, report.Descendants("BranchPoint").Count());
+        Assert.Equal(2, report.Descendants("SequencePoint").Count());
+        Assert.Contains("checksum mismatch", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KeepsPointsWhenRemappedReportPathHasAmbiguousSourceCandidates()
+    {
+        string other = Path.Combine(_directory, "other");
+        Directory.CreateDirectory(other);
+        File.Copy(_sourcePath, Path.Combine(other, "Fixture.cs"));
+        XDocument report = Report();
+        report.Descendants("File").Single().SetAttributeValue("fullPath", "/_/src/Fixture.cs");
+        var log = new TestLogger();
+
+        new CoverageFilter(new FilterOptions([GuardPattern], [], [_directory, other]), log).Apply(report, _directory);
+
+        Assert.Equal(2, report.Descendants("BranchPoint").Count());
+        Assert.Equal(2, report.Descendants("SequencePoint").Count());
+        Assert.Contains("KEEP ambiguous", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void KeepsPointsWhenReportAndPdbResolveToDifferentFilesWithTheSameNameAndContents()
+    {
+        string other = Path.Combine(_directory, "other");
+        Directory.CreateDirectory(other);
+        string otherSource = Path.Combine(other, "Fixture.cs");
+        File.Copy(_sourcePath, otherSource);
+        XDocument report = Report();
+        report.Descendants("File").Single().SetAttributeValue("fullPath", otherSource);
+
+        new CoverageFilter(new FilterOptions([GuardPattern], [], [_directory]), NullLogger.Instance).Apply(report, _directory);
+
         Assert.Equal(2, report.Descendants("BranchPoint").Count());
         Assert.Equal(2, report.Descendants("SequencePoint").Count());
     }

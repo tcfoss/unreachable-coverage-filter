@@ -59,6 +59,10 @@ Repeat `--exclude-regex` to add patterns, `--assembly-directory` for other modul
 locations, and `--source-root` for relocated source trees. Source relocation tries
 suffixes of the original document path beneath each root and requires exactly one
 existing candidate. Assembly search directories are not searched recursively.
+Report and PDB document paths may have different build or deterministic prefixes
+(for example, a checkout path versus `/_/`). When their paths differ, both must
+resolve to the same local source file. Missing, ambiguous, or different files are
+retained, even when filenames or contents match. Original report paths are preserved.
 Apply the tool to each input report before merging with ReportGenerator; do not
 include both raw and filtered reports in the merge.
 
