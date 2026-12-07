@@ -9,6 +9,7 @@ namespace TcfOss.UnreachableCoverageFilter;
 public sealed class CoverageFilter(FilterOptions options, ILogger logger)
 {
     private readonly Dictionary<string, string[]> _sources = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _sourcePaths = new(StringComparer.Ordinal);
 
     public void Apply(XDocument report, string reportDirectory)
     {
@@ -169,14 +170,25 @@ public sealed class CoverageFilter(FilterOptions options, ILogger logger)
 
     private string? FindSource(string reportedPath)
     {
+        if (_sourcePaths.TryGetValue(reportedPath, out string? cached))
+        {
+            return cached;
+        }
+
         string normalized = reportedPath.Replace('\\', '/');
+        string? path;
         if (File.Exists(normalized))
         {
-            return Path.GetFullPath(normalized);
+            path = Path.GetFullPath(normalized);
         }
-        string[] parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return UniqueFile(options.SourceRoots.SelectMany(root => Enumerable.Range(0, parts.Length)
-            .Select(index => Path.Combine(root, Path.Combine(parts[index..])))));
+        else
+        {
+            string[] parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            path = UniqueFile(options.SourceRoots.SelectMany(root => Enumerable.Range(0, parts.Length)
+                .Select(index => Path.Combine(root, Path.Combine(parts[index..])))));
+        }
+        _sourcePaths.Add(reportedPath, path);
+        return path;
     }
 
     private static string? UniqueFile(IEnumerable<string> paths)
@@ -185,10 +197,18 @@ public sealed class CoverageFilter(FilterOptions options, ILogger logger)
         return candidates.Length == 1 ? candidates[0] : null;
     }
 
-    private static bool SameFile(XElement point, XElement method, Dictionary<string, string> files, string path)
+    private bool SameFile(XElement point, XElement method, Dictionary<string, string> files, string path)
     {
-        return files.TryGetValue(FileId(point, method), out string? reported)
-               && string.Equals(reported.Replace('\\', '/'), path.Replace('\\', '/'), StringComparison.Ordinal);
+        if (!files.TryGetValue(FileId(point, method), out string? reported))
+        {
+            return false;
+        }
+        if (string.Equals(reported.Replace('\\', '/'), path.Replace('\\', '/'), StringComparison.Ordinal))
+        {
+            return true;
+        }
+        string? source = FindSource(reported);
+        return source != null && string.Equals(source, FindSource(path), StringComparison.Ordinal);
     }
 
     private static string FileId(XElement point, XElement method)
